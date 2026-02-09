@@ -1,0 +1,64 @@
+# =============================================================================
+# KRITIS Template - Secure Dockerfile for .NET API
+# NIS-2 Compliant Container Configuration
+# =============================================================================
+
+# GOOD PRACTICE: Use specific version tags, not "latest"
+# BAD EXAMPLE: FROM mcr.microsoft.com/dotnet/aspnet:latest
+FROM mcr.microsoft.com/dotnet/aspnet:9.0-alpine AS base
+
+# GOOD PRACTICE: Run as non-root user
+# BAD EXAMPLE: Running as root (USER root)
+WORKDIR /app
+EXPOSE 8080
+
+# GOOD PRACTICE: Create non-root user
+RUN addgroup -g 1001 appgroup &&     adduser -u 1001 -G appgroup -D appuser
+
+# Build stage
+FROM mcr.microsoft.com/dotnet/sdk:9.0-alpine AS build
+WORKDIR /src
+
+# GOOD PRACTICE: Copy only project files first for better caching
+COPY ["backend/src/Kritis.Api/Kritis.Api.csproj", "Kritis.Api/"]
+COPY ["backend/src/Kritis.Application/Kritis.Application.csproj", "Kritis.Application/"]
+COPY ["backend/src/Kritis.Domain/Kritis.Domain.csproj", "Kritis.Domain/"]
+COPY ["backend/src/Kritis.Infrastructure/Kritis.Infrastructure.csproj", "Kritis.Infrastructure/"]
+COPY ["backend/src/Kritis.Shared/Kritis.Shared.csproj", "Kritis.Shared/"]
+
+RUN dotnet restore "Kritis.Api/Kritis.Api.csproj"
+
+# Copy source code
+COPY backend/src/ .
+
+# GOOD PRACTICE: Build in Release mode
+RUN dotnet publish "Kritis.Api/Kritis.Api.csproj" -c Release -o /app/publish     --no-restore     /p:UseAppHost=false
+
+# Final stage
+FROM base AS final
+WORKDIR /app
+
+# GOOD PRACTICE: Copy only published artifacts
+COPY --from=build /app/publish .
+
+# GOOD PRACTICE: Set secure file permissions
+RUN chown -R appuser:appgroup /app
+
+# GOOD PRACTICE: Switch to non-root user
+USER appuser
+
+# GOOD PRACTICE: Security environment variables
+ENV ASPNETCORE_URLS=http://+:8080     DOTNET_RUNNING_IN_CONTAINER=true     ASPNETCORE_FORWARDEDHEADERS_ENABLED=true
+
+# GOOD PRACTICE: Health check
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3     CMD wget --no-verbose --tries=1 --spider http://localhost:8080/health/live || exit 1
+
+ENTRYPOINT ["dotnet", "Kritis.Api.dll"]
+
+# =============================================================================
+# SECURITY NOTES:
+# - Container runs as non-root user (UID 1001)
+# - No secrets or credentials in image
+# - Minimal base image (Alpine)
+# - Health checks enabled
+# =============================================================================

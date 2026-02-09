@@ -1,0 +1,36 @@
+# =============================================================================
+# KRITIS Template - Secure Dockerfile for Angular Frontend
+# =============================================================================
+
+# Build stage
+FROM node:20-alpine AS build
+WORKDIR /app
+
+# GOOD PRACTICE: Copy package files first for caching
+COPY frontend/package*.json ./
+RUN npm ci --only=production=false
+
+# Copy source and build
+COPY frontend/ .
+RUN npm run build:prod
+
+# Production stage with nginx
+FROM nginx:alpine AS final
+
+# GOOD PRACTICE: Non-root user
+RUN addgroup -g 1001 appgroup &&     adduser -u 1001 -G appgroup -D appuser &&     chown -R appuser:appgroup /var/cache/nginx /var/run /var/log/nginx
+
+# Copy built app
+COPY --from=build /app/dist/kritis-frontend /usr/share/nginx/html
+
+# GOOD PRACTICE: Security-hardened nginx config
+COPY docker/nginx.conf /etc/nginx/nginx.conf
+
+# GOOD PRACTICE: Run as non-root
+USER appuser
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3     CMD wget --no-verbose --tries=1 --spider http://localhost:8080/ || exit 1
+
+CMD ["nginx", "-g", "daemon off;"]

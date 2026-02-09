@@ -1,0 +1,104 @@
+# KRITIS Template - Docker Compose for Local Development
+# NIS-2 Compliant local development environment
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+    ports:
+      - "5000:8080"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - Database__Host=postgres
+      - Database__Port=5432
+      - Database__Name=kritis
+      - Database__Username=kritis_user
+      # GOOD PRACTICE: Use env_file for passwords
+      # BAD EXAMPLE: Database__Password=hardcoded_password
+    env_file:
+      - .env.local
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    networks:
+      - kritis-network
+    # GOOD PRACTICE: Security options
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.frontend
+    ports:
+      - "4200:8080"
+    depends_on:
+      - api
+    networks:
+      - kritis-network
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+    security_opt:
+      - no-new-privileges:true
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_DB=kritis
+      - POSTGRES_USER=kritis_user
+    env_file:
+      - .env.local
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    networks:
+      - kritis-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kritis_user -d kritis"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --requirepass ${REDIS_PASSWORD:-changeme}
+    ports:
+      - "6379:6379"
+    networks:
+      - kritis-network
+    volumes:
+      - redis_data:/data
+    security_opt:
+      - no-new-privileges:true
+
+  # GOOD PRACTICE: Seq for structured log viewing in dev
+  seq:
+    image: datalust/seq:latest
+    ports:
+      - "5341:80"
+    environment:
+      - ACCEPT_EULA=Y
+    volumes:
+      - seq_data:/data
+    networks:
+      - kritis-network
+
+networks:
+  kritis-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+  seq_data:

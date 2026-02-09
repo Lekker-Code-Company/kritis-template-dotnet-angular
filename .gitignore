@@ -1,0 +1,82 @@
+# Fullstack (.NET + Angular) .gitignore
+# Keep this file conservative: ignore build artifacts, caches, IDE files, and secrets.
+
+#############################
+# OS / tooling
+#############################
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+*.log
+
+#############################
+# Secrets / local overrides
+#############################
+.env
+.env.*
+!.env.example
+
+**/*appsettings.*.local.json
+**/secrets.json
+**/secrets.*.json
+**/*.secrets.json
+
+*.pem
+*.key
+*.pfx
+*.snk
+
+#############################
+# Editor / IDE
+#############################
+.vs/
+
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+
+.idea/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+#############################
+# .NET / MSBuild
+#############################
+**/bin/
+**/obj/
+**/TestResults/
+
+*.nupkg
+*.snupkg
+
+# JetBrains Rider / ReSharper
+_ReSharper*/
+*.DotSettings.user
+
+#############################
+# Node / Angular
+#############################
+**/node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+**/dist/
+**/out-tsc/
+**/coverage/
+
+**/.angular/cache/
+.sass-cache/
+
+#############################
+# Containers / local volumes
+#############################
+**/.docker/
+

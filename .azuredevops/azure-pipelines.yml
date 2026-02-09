@@ -1,0 +1,173 @@
+# KRITIS Template - Azure DevOps CI/CD Pipeline
+# NIS-2 Compliant Build and Deploy Pipeline
+
+resources:
+  repositories:
+    - repository: templatesRepository
+      type: git
+      name: Platform/pipeline-template
+      ref: refs/tags/1.37.2
+
+variables:
+  - group: kritis-secrets
+  - name: DOTNET_VERSION
+    value: "9.0.x"
+  - name: NODE_VERSION
+    value: "20.x"
+
+trigger:
+  branches:
+    include:
+      - main
+      - develop
+  tags:
+    include:
+      - "v*"
+
+pr:
+  branches:
+    include:
+      - main
+      - develop
+
+parameters:
+  - name: breakBuildOnVulnerabilities
+    default: true
+    type: boolean
+  - name: skipSonar
+    default: false
+    type: boolean
+  - name: skipSecurityScan
+    default: false
+    type: boolean
+
+stages:
+  # Security Scanning Stage
+  - stage: SecurityScan
+    displayName: "Security Scanning"
+    jobs:
+      - job: DependencyCheck
+        displayName: "Dependency Scan"
+        pool:
+          vmImage: "ubuntu-latest"
+        steps:
+          - task: UseDotNet@2
+            inputs:
+              version: "9.0.x"
+          - script: dotnet list backend/Kritis.sln package --vulnerable
+            displayName: ".NET Vulnerability Check"
+          - task: NodeTool@0
+            inputs:
+              versionSpec: "20.x"
+          - script: cd frontend && npm ci && npm audit
+            displayName: "NPM Audit"
+
+      - job: SecretScan
+        displayName: "Secret Detection"
+        pool:
+          vmImage: "ubuntu-latest"
+        steps:
+          - script: |
+              pip install detect-secrets
+              detect-secrets scan --all-files
+            displayName: "Detect Secrets"
+
+  # Build Stage
+  - stage: Build
+    displayName: "Build"
+    dependsOn: SecurityScan
+    jobs:
+      - job: BuildBackend
+        displayName: "Build .NET"
+        pool:
+          vmImage: "ubuntu-latest"
+        steps:
+          - task: UseDotNet@2
+            inputs:
+              version: "9.0.x"
+          - script: dotnet restore backend/Kritis.sln
+            displayName: "Restore"
+          - script: dotnet build backend/Kritis.sln -c Release
+            displayName: "Build"
+          - script: dotnet test backend/tests/Kritis.UnitTests -c Release
+            displayName: "Test"
+          - publish: backend/src/Kritis.Api/bin/Release/net9.0
+            artifact: backend
+
+      - job: BuildFrontend
+        displayName: "Build Angular"
+        pool:
+          vmImage: "ubuntu-latest"
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: "20.x"
+          - script: cd frontend && npm ci
+            displayName: "Install"
+          - script: cd frontend && npm run lint
+            displayName: "Lint"
+          - script: cd frontend && npm run test:ci
+            displayName: "Test"
+          - script: cd frontend && npm run build:prod
+            displayName: "Build"
+          - publish: frontend/dist
+            artifact: frontend
+
+  # SonarQube Stage
+  - stage: CodeQuality
+    displayName: "Code Quality"
+    dependsOn: Build
+    jobs:
+      - job: SonarQube
+        pool:
+          vmImage: "ubuntu-latest"
+        steps:
+          - task: SonarQubePrepare@5
+            inputs:
+              SonarQube: "SonarQube-Connection"
+              projectKey: "kritis-template"
+          - task: SonarQubeAnalyze@5
+          - task: SonarQubePublish@5
+
+  # Container Security Stage
+  - stage: ContainerSecurity
+    displayName: "Container Security"
+    dependsOn: Build
+    jobs:
+      - job: Trivy
+        pool:
+          vmImage: "ubuntu-latest"
+        steps:
+          - script: |
+              curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin
+              docker build -t kritis-api:scan -f docker/Dockerfile.api .
+              trivy image --exit-code 1 --severity HIGH,CRITICAL kritis-api:scan
+            displayName: "Trivy Scan"
+
+  # Deploy Stages
+  - stage: DeployDev
+    displayName: "Deploy Dev"
+    dependsOn: ContainerSecurity
+    condition: eq(variables['Build.SourceBranch'], 'refs/heads/develop')
+    jobs:
+      - deployment: Deploy
+        environment: "kritis-dev"
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - script: echo "Deploying to dev"
+
+  - stage: DeployProd
+    displayName: "Deploy Prod"
+    dependsOn: ContainerSecurity
+    condition: startsWith(variables['Build.SourceBranch'], 'refs/tags/v')
+    jobs:
+      - deployment: Deploy
+        environment: "kritis-prod"
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - script: echo "Deploying to prod"
+
